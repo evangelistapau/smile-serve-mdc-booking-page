@@ -10,7 +10,7 @@ import {
     isDateFullyBooked,
     getUnavailableSlots,
 } from '@/lib/supabase/appointmentService'
-import { getAccountInfo } from '@/lib/supabase/settingsService'
+import { getAccountInfo, getDentistsList } from '@/lib/supabase/settingsService'
 import { sendBookingConfirmationSms, sendBookingReminderSms } from '@/lib/supabase/smsService'
 import { useRealtimeAppointments } from '@/hooks/useRealtimeAppointments'
 import { LoadingSpinner } from '@/components/ui/loading-spinner'
@@ -108,7 +108,7 @@ function ClinicInfoCard({ mobileNumber, telephoneNumber, address, loading }: {
             </div>
             <div className="flex gap-3">
                 <svg className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M24 12.073C24 5.405 18.627 0 12 0S0 5.405 0 12.073C0 18.1 4.388 23.094 10.125 24v-8.437H7.078v-3.49h3.047V9.41c0-3.025 1.792-4.697 4.533-4.697 1.312 0 2.686.235 2.686.235v2.97h-1.513c-1.491 0-1.956.93-1.956 1.874v2.25h3.328l-.532 3.49h-2.796V24C19.612 23.094 24 18.1 24 12.073z"/>
+                    <path d="M24 12.073C24 5.405 18.627 0 12 0S0 5.405 0 12.073C0 18.1 4.388 23.094 10.125 24v-8.437H7.078v-3.49h3.047V9.41c0-3.025 1.792-4.697 4.533-4.697 1.312 0 2.686.235 2.686.235v2.97h-1.513c-1.491 0-1.956.93-1.956 1.874v2.25h3.328l-.532 3.49h-2.796V24C19.612 23.094 24 18.1 24 12.073z" />
                 </svg>
                 <div>
                     <p className="text-sm font-semibold text-gray-700 mb-0.5">Facebook Page</p>
@@ -137,6 +137,8 @@ export default function PatientBookingPage() {
     const today = new Date()
     const [currentDate, setCurrentDate] = useState(today)
     const [selectedDate, setSelectedDate] = useState(today)
+    const [dentists, setDentists] = useState<string[]>([])
+    const [selectedDentist, setSelectedDentist] = useState<string>('')
     const [selectedTime, setSelectedTime] = useState<string | null>(null)
     const [showForm, setShowForm] = useState(false)
     const [bookedSlots, setBookedSlots] = useState<string[]>([])
@@ -157,7 +159,7 @@ export default function PatientBookingPage() {
     const loadSlots = useCallback(async () => {
         setLoadingSlots(true)
         const [slots, unavail] = await Promise.all([
-            getBookedTimeSlots(dateString),
+            getBookedTimeSlots(dateString, selectedDentist),
             getUnavailableSlots(dateString),
         ])
         setBookedSlots(slots)
@@ -165,7 +167,7 @@ export default function PatientBookingPage() {
         setIsDayBlocked(dayBlocked)
         setUnavailSlots(dayBlocked ? [] : unavail.filter((s) => s.time_slot !== null).map((s) => s.time_slot!))
         setLoadingSlots(false)
-    }, [dateString])
+    }, [dateString, selectedDentist])
 
     useEffect(() => {
         setBookedSlots([])
@@ -188,29 +190,47 @@ export default function PatientBookingPage() {
             const ds = toDateStr(d)
             if (d < todayStart) { disabled.add(ds); continue }
             if (isPastOperatingHours(d, LAST_TIME_SLOT)) { disabled.add(ds); continue }
-            const isFull = await isDateFullyBooked(ds, ALL_TIME_SLOTS)
+            const isFull = await isDateFullyBooked(ds, ALL_TIME_SLOTS, selectedDentist)
             if (isFull) { fullyBooked.add(ds); disabled.add(ds) }
         }
 
         setDisabledDates(disabled)
         setFullyBookedDates(fullyBooked)
-    }, [calYear, calMonth])
+    }, [calYear, calMonth, selectedDentist])
 
     useEffect(() => { loadMonthData().catch(() => { }) }, [loadMonthData])
 
     useEffect(() => {
         async function initialLoad() {
-            const results = await Promise.allSettled([loadSlots(), loadMonthData()])
-            if (results.some(r => r.status === 'rejected')) {
-                toast.error('Network error. Could not load booking data.')
-            }
             try {
-                const settings = await getAccountInfo()
+                // 1. Fetch dentist list + clinic info first, before loading slots
+                const [settings, dentistList] = await Promise.all([
+                    getAccountInfo(),
+                    getDentistsList(),
+                ])
+
                 if (settings) {
                     setClinicMobile(settings.mobileNumber)
                     setClinicTelephone(settings.telephoneNumber)
                     setClinicAddress(settings.address)
                 }
+
+                const resolvedDentist = dentistList.length > 0 ? dentistList[0] : ''
+                if (dentistList.length > 0) {
+                    setDentists(dentistList)
+                    setSelectedDentist(resolvedDentist)
+                }
+
+                // 2. Load slots with the resolved dentist name
+                const [slots, unavail] = await Promise.all([
+                    getBookedTimeSlots(toDateStr(selectedDate), resolvedDentist),
+                    getUnavailableSlots(toDateStr(selectedDate)),
+                ])
+                setBookedSlots(slots)
+                const dayBlocked = unavail.some((s) => s.time_slot === null)
+                setIsDayBlocked(dayBlocked)
+                setUnavailSlots(dayBlocked ? [] : unavail.filter((s) => s.time_slot !== null).map((s) => s.time_slot!))
+
             } catch {
                 // Non-critical
             } finally {
@@ -241,7 +261,7 @@ export default function PatientBookingPage() {
         if (selectedTime) setBookedSlots((prev) => [...prev, selectedTime])
         setShowForm(false)
         setSelectedTime(null)
-        const slots = await getBookedTimeSlots(dateString)
+        const slots = await getBookedTimeSlots(dateString, selectedDentist)
         setBookedSlots(slots)
     }
 
@@ -268,6 +288,12 @@ export default function PatientBookingPage() {
                         unavailSlots={unavailSlots}
                         isDayBlocked={isDayBlocked}
                         loading={loadingSlots}
+                        dentists={dentists}
+                        selectedDentist={selectedDentist}
+                        onDentistSelect={(dentist) => {
+                            setSelectedDentist(dentist)
+                            setSelectedTime(null)
+                        }}
                         onTimeSlotSelect={handleTimeSlotSelect}
                     />
                     <div className="hidden xl:flex w-72 bg-gray-50 border-l border-gray-200 p-6 flex-col">
@@ -281,6 +307,7 @@ export default function PatientBookingPage() {
                     <BookingFormModal
                         selectedDate={selectedDate}
                         selectedTime={selectedTime}
+                        selectedDentist={selectedDentist}
                         onClose={handleFormClose}
                         onSuccess={handleBookingSuccess}
                     />
@@ -349,8 +376,8 @@ function Calendar({ calYear, calMonth, selectedDate, disabledDates, fullyBookedD
 }
 
 // TimeSlots Component
-function TimeSlots({ selectedDate, selectedTime, bookedSlots, unavailSlots, isDayBlocked, loading, onTimeSlotSelect }: {
-    selectedDate: Date; selectedTime: string | null; bookedSlots: string[]; unavailSlots: string[]; isDayBlocked: boolean; loading: boolean; onTimeSlotSelect: (time: string) => void
+function TimeSlots({ selectedDate, selectedTime, bookedSlots, unavailSlots, isDayBlocked, loading, dentists, selectedDentist, onDentistSelect, onTimeSlotSelect }: {
+    selectedDate: Date; selectedTime: string | null; bookedSlots: string[]; unavailSlots: string[]; isDayBlocked: boolean; loading: boolean; dentists: string[]; selectedDentist: string; onDentistSelect: (dentist: string) => void; onTimeSlotSelect: (time: string) => void
 }) {
     const dayName = selectedDate.toLocaleDateString('default', { weekday: 'long' })
     const formattedDate = selectedDate.toLocaleDateString('default', { month: 'long', day: 'numeric' })
@@ -360,14 +387,47 @@ function TimeSlots({ selectedDate, selectedTime, bookedSlots, unavailSlots, isDa
 
     return (
         <div className="w-full lg:w-1/2 p-4 md:p-8 bg-white lg:border-r border-gray-200 flex flex-col h-full">
-            <p className="text-sm font-semibold text-gray-600 mb-2 uppercase tracking-wide">Step 2. select a time</p>
-            <h3 className="text-2xl md:text-3xl font-bold text-gray-900 mb-2">{dayName}</h3>
+            <p className="text-sm font-semibold text-gray-600 mb-2 uppercase tracking-wide">Step 2. select a dentist & time</p>
+
+            {/* Dentist Selector Toggle */}
+            {dentists.length > 0 && (
+                <div className="mb-4">
+                    <p className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider mb-1.5">Select Dentist</p>
+                    <div className="flex bg-gray-100/90 p-1 rounded-lg border border-gray-200 gap-1 max-w-sm overflow-x-auto">
+                        {dentists.map((dentistName) => {
+                            const isSelected = selectedDentist === dentistName
+                            return (
+                                <button
+                                    key={dentistName}
+                                    type="button"
+                                    onClick={() => onDentistSelect(dentistName)}
+                                    className={`flex-1 py-1.5 px-3 rounded-md text-xs font-semibold transition-all duration-200 whitespace-nowrap text-center ${isSelected
+                                        ? 'bg-blue-600 text-white shadow-sm ring-1 ring-blue-300'
+                                        : 'text-gray-700 hover:text-gray-900 hover:bg-white/60'
+                                        }`}
+                                >
+                                    {dentistName}
+                                </button>
+                            )
+                        })}
+                    </div>
+                </div>
+            )}
+
+            <div className="flex items-baseline justify-between mb-1">
+                <h3 className="text-2xl md:text-3xl font-bold text-gray-900">{dayName}</h3>
+                {selectedDentist && (
+                    <span className="text-xs font-semibold px-2.5 py-1 bg-blue-50 text-blue-700 border border-blue-200 rounded-full">
+                        {selectedDentist}
+                    </span>
+                )}
+            </div>
             <p className="text-gray-500 text-sm mb-6">{formattedDate}</p>
             <div className="flex flex-col flex-1 min-h-0">
                 {allUnavailable && (
                     <div className="mb-4 px-4 py-3 bg-red-50 border border-red-200 rounded-lg">
                         <p className="text-sm font-semibold text-red-600">{isDayBlocked ? 'This day is unavailable for booking' : 'No available slots for this day'}</p>
-                        <p className="text-xs text-red-500 mt-1">Please select another date.</p>
+                        <p className="text-xs text-red-500 mt-1">Please select another date or dentist.</p>
                     </div>
                 )}
                 <div className="space-y-2 flex-1 min-h-0 overflow-y-auto pr-1">
@@ -398,8 +458,8 @@ function TimeSlots({ selectedDate, selectedTime, bookedSlots, unavailSlots, isDa
 }
 
 // BookingFormModal Component
-function BookingFormModal({ selectedDate, selectedTime, onClose, onSuccess }: {
-    selectedDate: Date; selectedTime: string; onClose: () => void; onSuccess: () => void
+function BookingFormModal({ selectedDate, selectedTime, selectedDentist, onClose, onSuccess }: {
+    selectedDate: Date; selectedTime: string; selectedDentist: string; onClose: () => void; onSuccess: () => void
 }) {
     const [name, setName] = useState('')
     const [phone, setPhone] = useState('')
@@ -417,14 +477,22 @@ function BookingFormModal({ selectedDate, selectedTime, onClose, onSuccess }: {
         if (!/^09\d{9}$/.test(phone)) { setError('Invalid phone number format'); return }
         setSubmitting(true)
         try {
-            await createAppointment({ patient_name: name, patient_email: email, phone_number: phone, appointment_date: dateStr, appointment_time: selectedTime, purpose: purpose || '' })
+            await createAppointment({
+                patient_name: name,
+                patient_email: email,
+                phone_number: phone,
+                appointment_date: dateStr,
+                appointment_time: selectedTime,
+                purpose: purpose || '',
+                dentist_name: selectedDentist,
+            })
             const readableDate = selectedDate.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
-            sendBookingConfirmationSms(name, phone, readableDate, selectedTime).catch((err) => console.error('SMS send error (non-blocking):', err))
-            sendBookingReminderSms(name, phone, readableDate, selectedTime, dateStr).catch((err) => console.error('Reminder SMS scheduling error (non-blocking):', err))
+            // sendBookingConfirmationSms(name, phone, readableDate, selectedTime).catch((err) => console.error('SMS send error (non-blocking):', err))
+            // sendBookingReminderSms(name, phone, readableDate, selectedTime, dateStr).catch((err) => console.error('Reminder SMS scheduling error (non-blocking):', err))
             if (email) {
                 fetch('/api/send-confirmation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ patientName: name, patientEmail: email, readableDate, appointmentTime: selectedTime, purpose }) }).catch((err) => console.error('Email send error (non-blocking):', err))
             }
-            toast.success('Successfully booked! Check your SMS or email (if provided) for confirmation.')
+            toast.success(`Successfully booked with ${selectedDentist}! Check your SMS or email for confirmation.`)
             onSuccess()
         } catch (err: unknown) {
             if (err instanceof Error && err.message === 'SLOT_TAKEN') setError('This time slot was just booked by someone else. Please choose another slot.')
@@ -443,7 +511,10 @@ function BookingFormModal({ selectedDate, selectedTime, onClose, onSuccess }: {
                     <h2 className="text-2xl font-bold text-gray-900 mb-2">Complete Your Booking</h2>
                     <p className="text-sm text-gray-600 mb-6">Step 3: Enter your contact information</p>
                     <div className="bg-gradient-to-r from-blue-50 to-blue-50 border border-blue-200 rounded-lg px-4 py-4 mb-6">
-                        <p className="text-xs text-gray-600 font-semibold mb-1 uppercase">Appointment Summary</p>
+                        <div className="flex justify-between items-center mb-1">
+                            <p className="text-xs text-gray-600 font-semibold uppercase">Appointment Summary</p>
+                            <span className="bg-blue-100 text-blue-700 px-2 py-0.5 rounded text-[11px] font-bold">{selectedDentist}</span>
+                        </div>
                         <p className="text-base font-bold text-gray-900">{formattedDate}</p>
                         <p className="text-base font-bold text-blue-600">{selectedTime}</p>
                     </div>

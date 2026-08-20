@@ -6,5 +6,6 @@ export interface Appointment {
     appointment_date: string   // YYYY-MM-DD
     appointment_time: string   // e.g. "10:00 AM"
     purpose?: string
+    dentist_name?: string
     created_at?: string
 }

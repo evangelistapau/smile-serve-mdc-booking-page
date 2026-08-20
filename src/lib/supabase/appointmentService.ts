@@ -27,14 +27,20 @@ export function toDisplayTime(dbTime: string): string {
 }
 
 /**
- * Get only booked time slots for a given date.
+ * Get only booked time slots for a given date and dentist.
  * Returns times in display format ("9:00 AM").
  */
-export async function getBookedTimeSlots(date: string): Promise<string[]> {
-    const { data, error } = await supabase
+export async function getBookedTimeSlots(date: string, dentistName?: string): Promise<string[]> {
+    let query = supabase
         .from('appointment')
         .select('appointment_time')
         .eq('appointment_date', date)
+
+    if (dentistName) {
+        query = query.eq('dentist_name', dentistName)
+    }
+
+    const { data, error } = await query
 
     if (error) {
         console.error('Error fetching booked slots:', error)
@@ -45,7 +51,7 @@ export async function getBookedTimeSlots(date: string): Promise<string[]> {
 }
 
 /**
- * Create a new appointment (with slot conflict check).
+ * Create a new appointment (with slot conflict check per dentist).
  * Accepts display-format time ("9:00 AM") and converts to DB format.
  */
 export async function createAppointment(
@@ -69,13 +75,18 @@ export async function createAppointment(
         throw new Error('BOOKING_LIMIT')
     }
 
-    // Check if the slot is already taken
-    const { data: existing, error: checkError } = await supabase
+    // Check if the slot is already taken for the selected dentist
+    let slotQuery = supabase
         .from('appointment')
         .select('appointment_id')
         .eq('appointment_date', data.appointment_date)
         .eq('appointment_time', dbTime)
-        .limit(1)
+
+    if (data.dentist_name) {
+        slotQuery = slotQuery.eq('dentist_name', data.dentist_name)
+    }
+
+    const { data: existing, error: checkError } = await slotQuery.limit(1)
 
     if (checkError) {
         console.error('Error checking slot:', checkError.message)
@@ -95,6 +106,7 @@ export async function createAppointment(
             appointment_date: data.appointment_date,
             appointment_time: dbTime,
             purpose: data.purpose || '',
+            dentist_name: data.dentist_name || 'Dr. John',
         })
 
     if (insertError) {
@@ -104,13 +116,14 @@ export async function createAppointment(
 }
 
 /**
- * Check if all time slots are booked for a date.
+ * Check if all time slots are booked for a date and dentist.
  */
 export async function isDateFullyBooked(
     date: string,
-    allTimeSlots: string[]
+    allTimeSlots: string[],
+    dentistName?: string
 ): Promise<boolean> {
-    const bookedSlots = await getBookedTimeSlots(date)
+    const bookedSlots = await getBookedTimeSlots(date, dentistName)
     return bookedSlots.length >= allTimeSlots.length
 }
 
