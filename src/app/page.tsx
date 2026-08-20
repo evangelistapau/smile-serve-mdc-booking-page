@@ -487,8 +487,8 @@ function BookingFormModal({ selectedDate, selectedTime, selectedDentist, onClose
                 dentist_name: selectedDentist,
             })
             const readableDate = selectedDate.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
-            // sendBookingConfirmationSms(name, phone, readableDate, selectedTime).catch((err) => console.error('SMS send error (non-blocking):', err))
-            // sendBookingReminderSms(name, phone, readableDate, selectedTime, dateStr).catch((err) => console.error('Reminder SMS scheduling error (non-blocking):', err))
+            sendBookingConfirmationSms(name, phone, readableDate, selectedTime).catch((err) => console.error('SMS send error (non-blocking):', err))
+            sendBookingReminderSms(name, phone, readableDate, selectedTime, dateStr).catch((err) => console.error('Reminder SMS scheduling error (non-blocking):', err))
             if (email) {
                 fetch('/api/send-confirmation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ patientName: name, patientEmail: email, readableDate, appointmentTime: selectedTime, purpose }) }).catch((err) => console.error('Email send error (non-blocking):', err))
             }
