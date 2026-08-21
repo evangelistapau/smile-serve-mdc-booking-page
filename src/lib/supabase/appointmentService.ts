@@ -152,18 +152,131 @@ export function isPastOperatingHours(date: Date, lastTimeSlot: string): boolean 
 export interface UnavailableSlot {
     id: string
     date: string
-    time_slot: string | null  // null = entire day
+    time_slot: string | null      // null = entire day
+    dentist_name: string | null   // null = applies to all dentists
 }
 
-export async function getUnavailableSlots(date: string): Promise<UnavailableSlot[]> {
+/**
+ * Fetch unavailable slots for a given date.
+ * When dentistName is provided, returns:
+ *   - rows explicitly for that dentist (dentist_name = dentistName)
+ *   - rows that apply to all dentists (dentist_name IS NULL)
+ * When dentistName is omitted, returns all rows for the date.
+ */
+export async function getUnavailableSlots(
+    date: string,
+    dentistName?: string | null
+): Promise<UnavailableSlot[]> {
     const { data, error } = await supabase
         .from('unavailable_slots')
-        .select('id, date, time_slot')
+        .select('id, date, time_slot, dentist_name')
         .eq('date', date)
 
     if (error) {
         console.error('Error fetching unavailable slots:', error.message)
         return []
     }
-    return data || []
+
+    const rows: UnavailableSlot[] = data || []
+
+    if (dentistName) {
+        // Include rows for this specific dentist OR rows that apply to all dentists (null)
+        return rows.filter(
+            (s) => s.dentist_name === dentistName || s.dentist_name === null
+        )
+    }
+
+    return rows
+}
+
+/**
+ * Fetch unavailable slots for a date range (inclusive).
+ * Accepts an optional dentistName filter (same NULL-inclusive logic as getUnavailableSlots).
+ */
+export async function getUnavailableSlotsForRange(
+    startDate: string,
+    endDate: string,
+    dentistName?: string | null
+): Promise<UnavailableSlot[]> {
+    const { data, error } = await supabase
+        .from('unavailable_slots')
+        .select('id, date, time_slot, dentist_name')
+        .gte('date', startDate)
+        .lte('date', endDate)
+
+    if (error) {
+        console.error('Error fetching unavailable slots for range:', error.message)
+        return []
+    }
+
+    const rows: UnavailableSlot[] = data || []
+
+    if (dentistName) {
+        return rows.filter(
+            (s) => s.dentist_name === dentistName || s.dentist_name === null
+        )
+    }
+
+    return rows
+}
+
+/**
+ * Mark a date (or a specific time slot on a date) as unavailable.
+ * @param date       - "YYYY-MM-DD"
+ * @param timeSlot   - display-format time ("9:00 AM") or undefined/null for whole-day block
+ * @param dentistName - which dentist this applies to; null/undefined = all dentists
+ */
+export async function setSlotUnavailable(
+    date: string,
+    timeSlot?: string | null,
+    dentistName?: string | null
+): Promise<void> {
+    const payload: Record<string, unknown> = {
+        date,
+        time_slot: timeSlot ?? null,
+        dentist_name: dentistName ?? null,
+    }
+
+    const { error } = await supabase.from('unavailable_slots').insert(payload)
+
+    if (error) {
+        console.error('Error setting slot unavailable:', error.message)
+        throw new Error('SET_UNAVAILABLE_FAILED')
+    }
+}
+
+/**
+ * Remove an unavailability entry.
+ * Matches on date + time_slot + dentist_name exactly.
+ * Pass timeSlot = null to remove a whole-day block.
+ * Pass dentistName = null to remove an "all dentists" block.
+ */
+export async function removeSlotUnavailable(
+    date: string,
+    timeSlot?: string | null,
+    dentistName?: string | null
+): Promise<void> {
+    let query = supabase
+        .from('unavailable_slots')
+        .delete()
+        .eq('date', date)
+
+    if (timeSlot === null || timeSlot === undefined) {
+        query = query.is('time_slot', null)
+    } else {
+        query = query.eq('time_slot', timeSlot)
+    }
+
+    if (dentistName === null || dentistName === undefined) {
+        query = query.is('dentist_name', null)
+    } else {
+        query = query.eq('dentist_name', dentistName)
+    }
+
+    const { error } = await query
+
+    if (error) {
+        console.error('Error removing slot unavailability:', error.message)
+        throw new Error('REMOVE_UNAVAILABLE_FAILED')
+    }
 }

@@ -160,7 +160,7 @@ export default function PatientBookingPage() {
         setLoadingSlots(true)
         const [slots, unavail] = await Promise.all([
             getBookedTimeSlots(dateString, selectedDentist),
-            getUnavailableSlots(dateString),
+            getUnavailableSlots(dateString, selectedDentist),
         ])
         setBookedSlots(slots)
         const dayBlocked = unavail.some((s) => s.time_slot === null)
@@ -224,7 +224,7 @@ export default function PatientBookingPage() {
                 // 2. Load slots with the resolved dentist name
                 const [slots, unavail] = await Promise.all([
                     getBookedTimeSlots(toDateStr(selectedDate), resolvedDentist),
-                    getUnavailableSlots(toDateStr(selectedDate)),
+                    getUnavailableSlots(toDateStr(selectedDate), resolvedDentist),
                 ])
                 setBookedSlots(slots)
                 const dayBlocked = unavail.some((s) => s.time_slot === null)

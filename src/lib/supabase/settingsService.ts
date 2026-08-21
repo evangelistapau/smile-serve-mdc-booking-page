@@ -63,7 +63,7 @@ export async function getDentistsList(): Promise<string[]> {
     }
 
     if (list.length === 0) {
-        return ['Dr. Larga', 'Dr. John']
+        return ['Dr. Larga']
     }
 
     return list
