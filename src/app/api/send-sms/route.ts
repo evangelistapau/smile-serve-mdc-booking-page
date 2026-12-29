@@ -41,79 +41,9 @@ export async function POST(req: NextRequest) {
         });
     }
 
-    // ─── Booking Reminder (scheduled 2 hours before appointment) ──
-    if (body.type === "booking_reminder") {
-        const { patientName, patientPhone, appointmentDate, appointmentTime, appointmentDateISO } = body;
-
-        const { data: settings, error: settingsError } = await supabaseAdmin
-            .from("sms_settings")
-            .select("sender_number, reminder_message")
-            .eq("id", 1)
-            .single();
-
-        if (settingsError || !settings) {
-            console.error("Failed to read SMS settings:", settingsError?.message);
-            return Response.json(
-                { error: "SMS settings not configured" },
-                { status: 500 }
-            );
-        }
-
-        if (!settings.sender_number) {
-            return Response.json(
-                { error: "Sender number not configured" },
-                { status: 400 }
-            );
-        }
-
-        const message = (settings.reminder_message || "")
-            .replace(/{patient_name}/g, patientName)
-            .replace(/{appointment_date}/g, appointmentDate)
-            .replace(/{appointment_time}/g, appointmentTime);
-
-        // Compute send_at = appointment datetime − 2 hours (Philippine +08:00)
-        const sendAt = computeReminderTime(appointmentDateISO, appointmentTime);
-        console.log("Scheduling reminder SMS at:", sendAt);
-
-        return await sendSms(patientPhone, message, settings.sender_number, sendAt, {
-            patientName,
-            messageType: 'reminder',
-        });
-    }
-
     // Direct SMS send (phone, message, from provided by caller)
     const { phone, message, from } = body;
     return await sendSms(phone, message, from);
-}
-
-/**
- * Compute the ISO 8601 send_at time = appointment datetime − 2 hours.
- * appointmentDate: "2026-03-15"  appointmentTime: "10:00 AM"
- * Returns e.g. "2026-03-15T05:00:00+08:00"
- */
-function computeReminderTime(appointmentDate: string, appointmentTime: string): string {
-    const [timeStr, period] = appointmentTime.split(" ");
-    const [hours, minutes] = timeStr.split(":").map(Number);
-    let hour24 = hours;
-    if (period === "PM" && hours !== 12) hour24 += 12;
-    else if (period === "AM" && hours === 12) hour24 = 0;
-
-    // Build a Date in Philippine timezone (+08:00)
-    const isoString = `${appointmentDate}T${String(hour24).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:00+08:00`;
-    const appointmentMs = new Date(isoString).getTime();
-    const reminderMs = appointmentMs - 2 * 60 * 60 * 1000; // minus 2 hours
-
-    // Format back to ISO 8601 with +08:00 offset
-    const d = new Date(reminderMs)
-    const phMs = d.getTime() + 8 * 60 * 60 * 1000;
-    const ph = new Date(phMs);
-    const yyyy = ph.getUTCFullYear();
-    const mm = String(ph.getUTCMonth() + 1).padStart(2, "0");
-    const dd = String(ph.getUTCDate()).padStart(2, "0");
-    const hh = String(ph.getUTCHours()).padStart(2, "0");
-    const mi = String(ph.getUTCMinutes()).padStart(2, "0");
-    const ss = String(ph.getUTCSeconds()).padStart(2, "0");
-    return `${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}+08:00`;
 }
 
 interface LogMeta {
@@ -159,7 +89,7 @@ async function sendSms(
         body: JSON.stringify(payload),
     });
 
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
     console.log("API response:", data);
 
     // Log to sms_logs as pending (webhook will update to sent/failed later)

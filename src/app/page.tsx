@@ -11,7 +11,7 @@ import {
     getUnavailableSlots,
 } from '@/lib/supabase/appointmentService'
 import { getAccountInfo, getDentistsList } from '@/lib/supabase/settingsService'
-import { sendBookingConfirmationSms, sendBookingReminderSms } from '@/lib/supabase/smsService'
+import { sendBookingConfirmationSms } from '@/lib/supabase/smsService'
 import { useRealtimeAppointments } from '@/hooks/useRealtimeAppointments'
 import { LoadingSpinner } from '@/components/ui/loading-spinner'
 
@@ -488,7 +488,8 @@ function BookingFormModal({ selectedDate, selectedTime, selectedDentist, onClose
             })
             const readableDate = selectedDate.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
             sendBookingConfirmationSms(name, phone, readableDate, selectedTime).catch((err) => console.error('SMS send error (non-blocking):', err))
-            sendBookingReminderSms(name, phone, readableDate, selectedTime, dateStr).catch((err) => console.error('Reminder SMS scheduling error (non-blocking):', err))
+            // Reminder SMS is dispatched 2 hours before the appointment by the admin app's
+            // `/api/cron/send-reminders` job (so deleting the appointment cancels the reminder).
             if (email) {
                 fetch('/api/send-confirmation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ patientName: name, patientEmail: email, readableDate, appointmentTime: selectedTime, purpose }) }).catch((err) => console.error('Email send error (non-blocking):', err))
             }
